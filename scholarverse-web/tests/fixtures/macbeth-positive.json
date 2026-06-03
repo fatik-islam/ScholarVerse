@@ -1,0 +1,35 @@
+{
+  "query": "Analyze the theme of moral ambiguity in Shakespeare's Macbeth. Include at least three textual references and explain how Shakespeare complicates the idea of heroism.",
+  "documents": [
+    {
+      "academicDomain": "literature",
+      "author": "William Shakespeare",
+      "canonicalAuthor": "William Shakespeare",
+      "canonicalWork": "Macbeth",
+      "entities": ["Macbeth", "William Shakespeare", "heroism", "moral ambiguity"],
+      "keywords": ["macbeth", "heroism", "ambition", "tragedy"],
+      "sourceRole": "primary_text",
+      "title": "Macbeth"
+    },
+    {
+      "academicDomain": "literature",
+      "author": "ScholarVerse Critic",
+      "canonicalAuthor": "ScholarVerse Critic",
+      "canonicalWork": "Reading Macbeth",
+      "entities": ["Macbeth", "heroism", "violence"],
+      "keywords": ["criticism", "macbeth", "heroism"],
+      "sourceRole": "criticism",
+      "title": "Reading Macbeth"
+    },
+    {
+      "academicDomain": "linguistics",
+      "author": "Applied Linguistics Author",
+      "canonicalAuthor": "Applied Linguistics Author",
+      "canonicalWork": "Functional Grammar",
+      "entities": ["grammar", "syntax"],
+      "keywords": ["grammar", "syntax"],
+      "sourceRole": "reference",
+      "title": "Introducing Functional Grammar"
+    }
+  ]
+}

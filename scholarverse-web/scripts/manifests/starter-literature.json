@@ -1,0 +1,16 @@
+[
+  {
+    "path": "corpus/starter/macbeth.txt",
+    "title": "Macbeth",
+    "author": "William Shakespeare",
+    "canonicalAuthor": "William Shakespeare",
+    "canonicalWork": "Macbeth",
+    "sourceType": "TXT",
+    "citationStyle": "MLA",
+    "discipline": "Humanities",
+    "academicDomain": "literature",
+    "academicSubdomain": "early-modern-drama",
+    "sourceRole": "primary_text",
+    "trustStatus": "verified"
+  }
+]

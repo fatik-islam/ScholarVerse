@@ -1,0 +1,115 @@
+services:
+  web:
+    build:
+      context: ./scholarverse-web
+    env_file:
+      - .env
+    environment:
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_INSFORGE_ANON_KEY: ${NEXT_PUBLIC_INSFORGE_ANON_KEY:-}
+      NEXT_PUBLIC_INSFORGE_URL: ${NEXT_PUBLIC_INSFORGE_URL:-}
+      SELF_HOSTED_AI_BASE_URL: ${SELF_HOSTED_AI_BASE_URL:-http://vllm:8000/v1}
+      SELF_HOSTED_AI_API_KEY: ${SELF_HOSTED_AI_API_KEY:-scholarverse-local}
+      SELF_HOSTED_CHAT_MODEL: ${SELF_HOSTED_CHAT_MODEL:-Qwen/Qwen2.5-32B-Instruct}
+      INGESTION_SERVICE_URL: ${INGESTION_SERVICE_URL:-http://ingestion-api:8787}
+      SCHOLARVERSE_APP_URL: ${SCHOLARVERSE_APP_URL:-http://localhost:3000}
+      INGESTION_CALLBACK_TOKEN: ${INGESTION_CALLBACK_TOKEN:-replace-me}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - ingestion-api
+      - redis
+      - vllm
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:3000/api/health').then((res)=>process.exit(res.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  vllm:
+    image: vllm/vllm-openai:latest
+    environment:
+      HUGGING_FACE_HUB_TOKEN: ${HUGGING_FACE_HUB_TOKEN:-}
+    command:
+      - --model
+      - ${SELF_HOSTED_CHAT_MODEL:-Qwen/Qwen2.5-32B-Instruct}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --api-key
+      - ${SELF_HOSTED_AI_API_KEY:-scholarverse-local}
+      - --max-model-len
+      - "32768"
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: ["gpu"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+
+  ingestion-api:
+    build:
+      context: ./services/ingestion-worker
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      RQ_QUEUE_NAME: ${RQ_QUEUE_NAME:-document_ingestion}
+      OCR_LANGUAGES: ${OCR_LANGUAGES:-eng}
+    ports:
+      - "8787:8787"
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8787/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  ingestion-worker:
+    build:
+      context: ./services/ingestion-worker
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      RQ_QUEUE_NAME: ${RQ_QUEUE_NAME:-document_ingestion}
+      OCR_LANGUAGES: ${OCR_LANGUAGES:-eng}
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      - redis
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["dev"]
+    ports:
+      - "11434:11434"

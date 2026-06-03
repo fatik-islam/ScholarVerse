@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="80 0 460 460" role="img" aria-label="ScholarVerse favicon">
+  <defs>
+    <filter id="scholarverse-favicon-cutout" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+      <feColorMatrix in="SourceGraphic" type="luminanceToAlpha" result="alpha" />
+      <feComponentTransfer in="alpha" result="trimmedAlpha">
+        <feFuncA type="gamma" amplitude="1.1" exponent="0.68" offset="-0.04" />
+      </feComponentTransfer>
+      <feComposite in="SourceGraphic" in2="trimmedAlpha" operator="in" />
+    </filter>
+  </defs>
+  <image
+    href="/branding/scholarverse-mark-source.png"
+    width="620"
+    height="620"
+    preserveAspectRatio="xMidYMid meet"
+    filter="url(#scholarverse-favicon-cutout)"
+  />
+</svg>
