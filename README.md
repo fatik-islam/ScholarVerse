@@ -2,6 +2,8 @@
 
 ScholarVerse is a self-hosted academic research platform for literature, linguistics, and humanities work. The stack in this repo is built around evidence-first retrieval, citation traceability, asynchronous document intelligence, and open-source inference endpoints instead of proprietary hosted AI APIs.
 
+Production: [scholarverse.syedfatikislam.com](https://scholarverse.syedfatikislam.com/)
+
 ## What is here
 
 - `scholarverse-web/`
@@ -41,10 +43,10 @@ ScholarVerse is a self-hosted academic research platform for literature, linguis
    npm run dev
    ```
 
-4. Start the worker stack when you want document ingestion or self-hosted inference:
+4. Generate long random values for `INGESTION_SERVICE_TOKEN`, `INGESTION_CALLBACK_TOKEN`, and `RATE_LIMIT_SALT`, then start the worker stack when you want document ingestion or self-hosted inference:
 
    ```bash
-   docker compose up redis vllm ingestion-api ingestion-worker
+   docker compose up redis clamav vllm ingestion-api
    ```
 
 5. Apply the database schema to your linked InsForge project:
@@ -79,7 +81,7 @@ ScholarVerse now includes a practical prompt-to-training path:
 
 ## Deployment model
 
-- Frontend: Vercel or InsForge-managed frontend deployment from `scholarverse-web/`
+- Frontend: [scholarverse.syedfatikislam.com](https://scholarverse.syedfatikislam.com/), deployed from `scholarverse-web/` through InsForge-managed hosting
 - Backend primitives: InsForge
 - Self-hosted inference: dedicated GPU server running vLLM
 - Async ingestion: containerized FastAPI + RQ worker on a compute service
@@ -87,4 +89,6 @@ ScholarVerse now includes a practical prompt-to-training path:
 
 ## Current runtime behavior
 
-The web app runs in a demo-backed mode until you provide real InsForge and self-hosted AI environment variables. That fallback is deliberate: it keeps the interface operable while you wire the actual infrastructure.
+ScholarVerse requires a configured InsForge project for authenticated application data. If the optional model endpoint is unavailable, grounded chat falls back to deterministic evidence synthesis; document ingestion remains disabled until its authenticated API, Redis queue, shared temporary volume, malware scanner, and callback credentials are configured.
+
+Production rollout, backup, rollback, secret rotation, and cleanup procedures are documented in `docs/operations.md`.

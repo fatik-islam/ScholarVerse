@@ -20,7 +20,6 @@ scholarverse-web/test-results/
 tmp/
 .artifacts/
 .playwright-mcp/
-package-lock.json
 *.egg-info/
 
 # InsForge & AI agent skills

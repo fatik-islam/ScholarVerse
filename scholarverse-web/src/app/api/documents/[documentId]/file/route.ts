@@ -35,12 +35,16 @@ export async function GET(
   const admin = createAdminInsforgeClient();
   const documentResponse = await admin.database
     .from("documents")
-    .select("source_type, storage_bucket, storage_path, title")
+    .select("ingestion_status, source_type, storage_bucket, storage_path, title")
     .eq("id", documentId)
     .eq("workspace_id", context.workspaceId)
     .maybeSingle();
 
   if (documentResponse.error || !documentResponse.data?.storage_bucket || !documentResponse.data.storage_path) {
+    return NextResponse.json({ error: "Document file not found." }, { status: 404 });
+  }
+
+  if (documentResponse.data.ingestion_status !== "ready" && !context.canManageCorpus) {
     return NextResponse.json({ error: "Document file not found." }, { status: 404 });
   }
 

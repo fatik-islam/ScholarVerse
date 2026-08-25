@@ -77,9 +77,11 @@ export function ResearchDeskSheet({
   onOpenDocument,
   onRefresh,
   onSelectTask,
+  onSelectedDocumentIdsChange,
   onUseTemplate,
   open,
   researchTask,
+  selectedDocumentIds,
   seedAnnotation,
   turns,
 }: {
@@ -99,9 +101,11 @@ export function ResearchDeskSheet({
   }) => void;
   onRefresh: () => void;
   onSelectTask: (task: ResearchTaskId) => void;
+  onSelectedDocumentIdsChange: (documentIds: string[]) => void;
   onUseTemplate: (template: string) => void;
   open: boolean;
   researchTask: ResearchTaskId;
+  selectedDocumentIds: string[];
   seedAnnotation?: AnnotationSeed | null;
   turns: ConversationTurn[];
 }) {
@@ -331,7 +335,24 @@ export function ResearchDeskSheet({
             <ScrollArea className="h-full">
               <div className="space-y-4 px-3.5 py-4 sm:px-4">
                 <div className="section-card rounded-[1.25rem] px-4 py-4 text-sm text-muted-foreground shadow-none">
-                  Browse indexed sources, inspect citation metadata, and jump into the source reader from the shared corpus.
+                  Choose the sources for this chat. With none selected, ScholarVerse searches the full shared corpus.
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Badge variant={selectedDocumentIds.length ? "secondary" : "default"}>
+                      {selectedDocumentIds.length
+                        ? `${selectedDocumentIds.length} selected`
+                        : "All sources"}
+                    </Badge>
+                    {selectedDocumentIds.length ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="rounded-full"
+                        onClick={() => onSelectedDocumentIdsChange([])}
+                      >
+                        Use all sources
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
                 {documents.length ? (
                   documents.map((document) => (
@@ -365,6 +386,23 @@ export function ResearchDeskSheet({
                         {document.abstract || document.quote}
                       </p>
                       <div className="mt-4 flex flex-wrap gap-2">
+                        <Button
+                          variant={selectedDocumentIds.includes(document.id) ? "default" : "outline"}
+                          className="rounded-full"
+                          disabled={document.ingestionStatus !== "ready"}
+                          onClick={() => {
+                            const selected = selectedDocumentIds.includes(document.id);
+                            onSelectedDocumentIdsChange(
+                              selected
+                                ? selectedDocumentIds.filter((id) => id !== document.id)
+                                : [...selectedDocumentIds, document.id],
+                            );
+                          }}
+                        >
+                          {selectedDocumentIds.includes(document.id)
+                            ? "Selected for chat"
+                            : "Use in chat"}
+                        </Button>
                         <Button
                           variant="outline"
                           className="rounded-full"

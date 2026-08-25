@@ -314,10 +314,12 @@ export function ScholarWorkspace({ snapshot }: { snapshot: WorkspaceSnapshot }) 
     researchTask,
     resetConversation,
     selectedModel,
+    selectedDocumentIds,
     setMode,
     setPrompt,
     setResearchTask,
     setSelectedModel,
+    setSelectedDocumentIds,
     status,
     submitQuestion,
     turns,
@@ -1436,6 +1438,7 @@ export function ScholarWorkspace({ snapshot }: { snapshot: WorkspaceSnapshot }) 
         onOpenDocument={openReader}
         onRefresh={() => router.refresh()}
         onSelectTask={setResearchTask}
+        onSelectedDocumentIdsChange={setSelectedDocumentIds}
         onUseTemplate={(template) => {
           if (!template) {
             return;
@@ -1445,6 +1448,7 @@ export function ScholarWorkspace({ snapshot }: { snapshot: WorkspaceSnapshot }) 
           setDeskOpen(false);
         }}
         researchTask={researchTask}
+        selectedDocumentIds={selectedDocumentIds}
         seedAnnotation={annotationSeed}
         turns={turns}
       />

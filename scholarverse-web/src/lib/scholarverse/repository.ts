@@ -100,6 +100,7 @@ type ConversationRow = {
   archived_at: string | null;
   id: string;
   mode: string;
+  selected_document_ids: string[] | null;
   title: string;
   updated_at: string;
 };
@@ -728,8 +729,6 @@ export async function getWorkspaceSnapshot(
   const documents = (documentsResponse.data ?? []) as DocumentRow[];
   const mappedDocuments = documents.map(mapDocumentRow);
   const documentsById = new Map(mappedDocuments.map((document) => [document.id, document]));
-  const selectedDocumentIds: string[] = [];
-
   const notesResponse = await admin.database
     .from("research_notes")
     .select("body, document_id, id, tags, title")
@@ -756,7 +755,7 @@ export async function getWorkspaceSnapshot(
 
   const conversationsResponse = await admin.database
     .from("conversations")
-    .select("archived_at, id, mode, title, updated_at")
+    .select("archived_at, id, mode, selected_document_ids, title, updated_at")
     .eq("profile_id", context.profileId)
     .eq("workspace_id", context.workspaceId)
     .order("updated_at", { ascending: false })
@@ -783,6 +782,9 @@ export async function getWorkspaceSnapshot(
         null) ??
     null;
   const conversationId = activeConversation?.id ?? null;
+  const selectedDocumentIds = (activeConversation?.selected_document_ids ?? []).filter(
+    (documentId) => documentsById.has(documentId),
+  );
   const turns = conversationId
     ? await loadConversationTurns(conversationId, documentsById)
     : [];

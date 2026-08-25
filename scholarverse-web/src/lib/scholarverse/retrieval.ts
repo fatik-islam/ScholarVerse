@@ -50,9 +50,9 @@ type ChunkRow = {
   source_locator: string;
 };
 
-type EmbeddingRow = {
-  chunk_id: string;
-  embedding: number[] | string;
+type SearchChunkRow = ChunkRow & {
+  lexical_score: number | null;
+  vector_score: number | null;
 };
 
 type Candidate = {
@@ -90,8 +90,6 @@ type RetrievalResult = {
 };
 
 const MAX_DOCUMENT_LOOKUP = 512;
-const MAX_ROUTED_CHUNKS = 5000;
-const ROUTED_CHUNK_PAGE_SIZE = 1000;
 const LEXICAL_CANDIDATE_LIMIT = 40;
 const VECTOR_CANDIDATE_LIMIT = 40;
 const FINAL_CANDIDATE_LIMIT = 60;
@@ -160,41 +158,6 @@ function truncate(value: string, maxLength: number) {
   }
 
   return `${value.slice(0, maxLength - 1).trimEnd()}…`;
-}
-
-function parseVector(value: number[] | string) {
-  if (Array.isArray(value)) {
-    return value;
-  }
-
-  return value
-    .replace(/^\[/, "")
-    .replace(/\]$/, "")
-    .split(",")
-    .map((item) => Number(item.trim()))
-    .filter((item) => Number.isFinite(item));
-}
-
-function cosineSimilarity(left: number[], right: number[]) {
-  if (!left.length || left.length !== right.length) {
-    return 0;
-  }
-
-  let dot = 0;
-  let leftNorm = 0;
-  let rightNorm = 0;
-
-  for (let index = 0; index < left.length; index += 1) {
-    dot += left[index] * right[index];
-    leftNorm += left[index] * left[index];
-    rightNorm += right[index] * right[index];
-  }
-
-  if (!leftNorm || !rightNorm) {
-    return 0;
-  }
-
-  return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
 }
 
 function asStringArray(value: unknown) {
@@ -917,66 +880,32 @@ async function loadDocumentLookup(workspaceId: string, selectedDocumentIds: stri
   );
 }
 
-async function loadChunksForDocuments(workspaceId: string, documentIds: string[]) {
+async function searchCandidateChunks(options: {
+  documentIds: string[];
+  domains: AcademicDomain[];
+  queryEmbedding: number[] | null;
+  question: string;
+  workspaceId: string;
+}) {
   const admin = createAdminInsforgeClient();
-  const rows: ChunkRow[] = [];
-  let offset = 0;
-
-  while (rows.length < MAX_ROUTED_CHUNKS) {
-    const response = await admin.database
-      .from("document_chunks")
-      .select(
-        "chapter_title, content, document_id, id, metadata, page_end, page_start, section_path, source_locator",
-      )
-      .eq("workspace_id", workspaceId)
-      .in("document_id", documentIds)
-      .order("document_id", { ascending: true })
-      .order("chunk_index", { ascending: true })
-      .range(offset, offset + ROUTED_CHUNK_PAGE_SIZE - 1);
-
-    if (response.error) {
-      throw new Error("ScholarVerse could not load indexed chunks.");
-    }
-
-    const batch = (response.data ?? []) as ChunkRow[];
-
-    rows.push(...batch);
-
-    if (batch.length < ROUTED_CHUNK_PAGE_SIZE) {
-      break;
-    }
-
-    offset += ROUTED_CHUNK_PAGE_SIZE;
-  }
-
-  return rows.slice(0, MAX_ROUTED_CHUNKS);
-}
-
-async function loadVectorScores(chunkIds: string[], queryEmbedding: number[] | null) {
-  if (!chunkIds.length || !queryEmbedding?.length) {
-    return new Map<string, number>();
-  }
-
-  const admin = createAdminInsforgeClient();
-  const response = await admin.database
-    .from("chunk_embeddings")
-    .select("chunk_id, embedding")
-    .eq(
-      "embedding_model",
+  const response = await admin.database.rpc("scholarverse_search_chunks", {
+    match_count: FINAL_CANDIDATE_LIMIT,
+    query_embedding: options.queryEmbedding?.length
+      ? `[${options.queryEmbedding.join(",")}]`
+      : null,
+    query_text: options.question,
+    requested_document_ids: options.documentIds,
+    requested_domains: options.domains,
+    requested_embedding_model:
       process.env.SELF_HOSTED_EMBEDDING_MODEL ?? "BAAI/bge-m3",
-    )
-    .in("chunk_id", chunkIds);
+    requested_workspace: options.workspaceId,
+  });
 
   if (response.error) {
-    return new Map<string, number>();
+    throw new Error("ScholarVerse could not search the indexed corpus.");
   }
 
-  return new Map(
-    ((response.data ?? []) as EmbeddingRow[]).map((row) => [
-      row.chunk_id,
-      clampScore((cosineSimilarity(queryEmbedding, parseVector(row.embedding)) + 1) / 2),
-    ]),
-  );
+  return (response.data ?? []) as SearchChunkRow[];
 }
 
 async function tryRemoteRerank(question: string, candidates: Candidate[]) {
@@ -2040,14 +1969,13 @@ export async function performWorkspaceRetrieval(options: RetrievalOptions): Prom
     };
   }
 
-  const chunks = await loadChunksForDocuments(
-    options.workspaceId,
-    allowedDocuments.map((document) => document.id),
-  );
-  const vectorScores = await loadVectorScores(
-    chunks.map((chunk) => chunk.id),
+  const chunks = await searchCandidateChunks({
+    documentIds: allowedDocuments.map((document) => document.id),
+    domains: route.candidateDomains,
     queryEmbedding,
-  );
+    question: options.question,
+    workspaceId: options.workspaceId,
+  });
 
   const candidates: Candidate[] = [];
 
@@ -2063,7 +1991,7 @@ export async function performWorkspaceRetrieval(options: RetrievalOptions): Prom
       route,
       chunk,
       document,
-      vectorScores.get(chunk.id) ?? 0,
+      clampScore(chunk.vector_score ?? 0),
     );
 
     if (candidate.domainMatchScore > 0) {
