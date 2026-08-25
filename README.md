@@ -2,6 +2,8 @@
 
 ScholarVerse is a self-hosted academic research platform for literature, linguistics, and humanities work. The stack in this repo is built around evidence-first retrieval, citation traceability, asynchronous document intelligence, and open-source inference endpoints instead of proprietary hosted AI APIs.
 
+Production: [scholarverse.syedfatikislam.com](https://scholarverse.syedfatikislam.com/)
+
 ## What is here
 
 - `scholarverse-web/`
@@ -79,7 +81,7 @@ ScholarVerse now includes a practical prompt-to-training path:
 
 ## Deployment model
 
-- Frontend: Vercel or InsForge-managed frontend deployment from `scholarverse-web/`
+- Frontend: [scholarverse.syedfatikislam.com](https://scholarverse.syedfatikislam.com/), deployed from `scholarverse-web/` through InsForge-managed hosting
 - Backend primitives: InsForge
 - Self-hosted inference: dedicated GPU server running vLLM
 - Async ingestion: containerized FastAPI + RQ worker on a compute service

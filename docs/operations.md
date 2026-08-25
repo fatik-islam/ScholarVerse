@@ -1,5 +1,7 @@
 # ScholarVerse operations
 
+Canonical production URL: [https://scholarverse.syedfatikislam.com/](https://scholarverse.syedfatikislam.com/)
+
 ## Release order
 
 1. Create and wait for an InsForge backup: `npx @insforge/cli backups create --name pre-scholarverse-release --wait`.
@@ -7,7 +9,7 @@
 3. Confirm the `scholarverse-documents` bucket exists and is private.
 4. Configure web and compute secrets from `.env.example`; never use placeholder values.
 5. Deploy Redis, ClamAV, the ingestion API and worker with a shared temporary volume, then deploy the web app.
-6. Check `/healthz` on ingestion and `/api/health` on the web application before sending traffic.
+6. Check `/healthz` on ingestion and `https://scholarverse.syedfatikislam.com/api/health` on the web application before sending traffic.
 
 ## Backup and rollback
 

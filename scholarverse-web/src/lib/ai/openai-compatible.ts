@@ -1,3 +1,5 @@
+import { canonicalAppUrl } from "@/lib/env";
+
 type OpenAICompatibleRole = "assistant" | "system" | "user";
 
 type OpenAICompatibleMessage = {
@@ -96,8 +98,7 @@ function buildRequestHeaders(baseUrl: string, apiKey?: string) {
 
   if (isOpenRouterBaseUrl(baseUrl)) {
     headers["HTTP-Referer"] =
-      process.env.NEXT_PUBLIC_APP_URL ??
-      "https://scholarverse.insforge.site";
+      process.env.NEXT_PUBLIC_APP_URL ?? canonicalAppUrl;
     headers["X-Title"] = "ScholarVerse";
   }
 

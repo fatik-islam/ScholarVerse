@@ -9,6 +9,7 @@ import {
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { canonicalAppUrl } from "@/lib/env";
 
 import "./globals.css";
 
@@ -34,9 +35,21 @@ const citationFont = IBM_Plex_Sans({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(canonicalAppUrl),
   title: "ScholarVerse",
   description:
     "Self-hosted academic intelligence for literature, linguistics, and humanities research.",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    description:
+      "Self-hosted academic intelligence for literature, linguistics, and humanities research.",
+    siteName: "ScholarVerse",
+    title: "ScholarVerse",
+    type: "website",
+    url: canonicalAppUrl,
+  },
   icons: {
     icon: "/favicon.png?v=4",
     shortcut: "/favicon.png?v=4",
