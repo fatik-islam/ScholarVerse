@@ -43,8 +43,9 @@ export async function POST(
   }
 
   const ingestionServiceUrl = process.env.INGESTION_SERVICE_URL;
+  const ingestionServiceToken = process.env.INGESTION_SERVICE_TOKEN;
 
-  if (!ingestionServiceUrl) {
+  if (!ingestionServiceUrl || !ingestionServiceToken) {
     return NextResponse.json(
       { error: "Ingestion service is not configured." },
       { status: 412 },
@@ -119,22 +120,12 @@ export async function POST(
   forward.set("title", documentResponse.data.title);
   forward.set("workspace_id", context.workspaceId);
 
-  if (process.env.SCHOLARVERSE_APP_URL) {
-    forward.set(
-      "callback_url",
-      `${process.env.SCHOLARVERSE_APP_URL.replace(/\/$/, "")}/api/documents/callback`,
-    );
-  }
-
-  if (process.env.INGESTION_CALLBACK_TOKEN) {
-    forward.set("callback_token", process.env.INGESTION_CALLBACK_TOKEN);
-  }
-
   const ingestionResponse = await fetch(
     `${ingestionServiceUrl.replace(/\/$/, "")}/ingestions`,
     {
       body: forward,
       cache: "no-store",
+      headers: { Authorization: `Bearer ${ingestionServiceToken}` },
       method: "POST",
     },
   );

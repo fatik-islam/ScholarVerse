@@ -9,11 +9,12 @@ description = "Asynchronous OCR and document intelligence worker for ScholarVers
 requires-python = ">=3.11"
 dependencies = [
   "beautifulsoup4>=4.13.0",
+  "cryptography>=50.0.0",
   "ebooklib>=0.18",
   "fastapi>=0.116.0",
   "pdfplumber>=0.11.0",
-  "pillow>=10.4.0",
-  "pydantic-settings>=2.6.0",
+  "pillow>=12.3.0",
+  "pydantic-settings>=2.14.2",
   "pydantic>=2.11.0",
   "pymupdf>=1.24.0",
   "pytesseract>=0.3.13",
@@ -23,6 +24,7 @@ dependencies = [
   "redis>=5.2.0",
   "requests>=2.32.0",
   "rq>=2.1.0",
+  "soupsieve>=2.8.4",
   "unstructured[all-docs]>=0.17.0",
   "uvicorn[standard]>=0.35.0",
 ]
@@ -33,6 +35,9 @@ dev = ["ruff>=0.12.0"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.ruff.lint]
+ignore = ["B008"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]

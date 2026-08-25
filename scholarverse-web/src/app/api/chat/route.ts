@@ -7,6 +7,7 @@ import {
   createAdminInsforgeClient,
 } from "@/lib/insforge/server";
 import { resolveChatRuntimeModel } from "@/lib/scholarverse/models";
+import { logEvent } from "@/lib/observability/log";
 import {
   ensureWorkspaceContextForSession,
   getAuthenticatedSession,
@@ -51,6 +52,7 @@ const requestSchema = z.object({
       "viva-prep",
     ])
     .default("general-analysis"),
+  selectedDocumentIds: z.array(z.string().uuid()).max(50).default([]),
 });
 
 const encoder = new TextEncoder();
@@ -84,7 +86,7 @@ async function ensureConversation(
             last_task: payload.researchTask,
           },
           mode: payload.mode,
-          selected_document_ids: [],
+          selected_document_ids: payload.selectedDocumentIds,
         })
         .eq("id", existing.data.id);
 
@@ -102,7 +104,7 @@ async function ensureConversation(
       },
       mode: payload.mode,
       profile_id: context.profileId,
-      selected_document_ids: [],
+      selected_document_ids: payload.selectedDocumentIds,
       title: payload.question.slice(0, 120),
       workspace_id: context.workspaceId,
     })
@@ -140,6 +142,7 @@ async function collectStreamedText(options: {
 }
 
 export async function POST(request: Request) {
+  const requestId = crypto.randomUUID();
   const session = await getAuthenticatedSession();
 
   if (!session?.user) {
@@ -149,6 +152,26 @@ export async function POST(request: Request) {
   const payload = requestSchema.parse(await request.json());
   const context = await ensureWorkspaceContextForSession(session);
   const admin = createAdminInsforgeClient();
+
+  if (payload.selectedDocumentIds.length) {
+    const selectedDocuments = await admin.database
+      .from("documents")
+      .select("id")
+      .eq("workspace_id", context.workspaceId)
+      .eq("ingestion_status", "ready")
+      .in("id", payload.selectedDocumentIds);
+
+    if (
+      selectedDocuments.error ||
+      (selectedDocuments.data ?? []).length !== payload.selectedDocumentIds.length
+    ) {
+      return NextResponse.json(
+        { error: "One or more selected sources are not available in this workspace." },
+        { status: 400 },
+      );
+    }
+  }
+
   const conversationId = await ensureConversation(payload, context);
 
   const userMessage = await admin.database.from("messages").insert({
@@ -169,10 +192,15 @@ export async function POST(request: Request) {
     maxHits: 8,
     question: payload.question,
     researchTask: payload.researchTask,
-    selectedDocumentIds: [],
+    selectedDocumentIds: payload.selectedDocumentIds,
     workspaceId: context.workspaceId,
   });
   const retrievalLatencyMs = Date.now() - retrievalStartedAt;
+  logEvent("info", "chat.retrieval.completed", {
+    hitCount: retrieval.hits.length,
+    latencyMs: retrievalLatencyMs,
+    requestId,
+  });
   const assessment = retrieval.assessment;
   const citations = buildCitationsFromSeeds(retrieval.citations);
   const modelRuntime = resolveChatRuntimeModel(payload.model);
@@ -407,11 +435,18 @@ export async function POST(request: Request) {
           type: "final",
           uncertainty: assessment.status === "grounded" ? null : assessment.reason,
         });
+        logEvent("info", "chat.response.completed", {
+          conversationId,
+          requestId,
+          status: assessment.status,
+        });
       } catch (error) {
         const message =
           error instanceof Error
             ? error.message
             : "ScholarVerse could not complete the response.";
+
+        logEvent("error", "chat.response.failed", { message, requestId });
 
         push({
           message,
@@ -428,6 +463,7 @@ export async function POST(request: Request) {
       "Cache-Control": "no-store",
       Connection: "keep-alive",
       "Content-Type": "application/x-ndjson; charset=utf-8",
+      "X-Request-Id": requestId,
     },
   });
 

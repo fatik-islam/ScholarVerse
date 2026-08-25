@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import re
 from collections import Counter
 from pathlib import Path
@@ -16,6 +17,8 @@ from rapidfuzz import fuzz
 
 from .config import settings
 from .models import ChunkPayload, IngestionJobPayload, IngestionResult
+
+logger = logging.getLogger("scholarverse.ingestion")
 
 DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "legal": ("court", "judgment", "statute", "legal", "contract", "tort"),
@@ -94,7 +97,7 @@ def _extract_pdf_blocks(file_path: Path) -> list[dict[str, Any]]:
                 text = pytesseract.image_to_string(
                     image, lang=settings.ocr_languages
                 ).strip()
-            except Exception:
+            except Exception:  # noqa: BLE001 - OCR libraries expose heterogeneous failures
                 text = ""
 
         if not text:
@@ -469,8 +472,9 @@ def _chunk_prose(blocks: list[dict[str, Any]], profile: dict[str, Any]) -> tuple
     current_page = 1
     target_words = 520 if profile["source_role"] == "criticism" else 420 if profile["academic_domain"] == "methodology" else 340
     section_kind = "critical-prose" if profile["source_role"] == "criticism" else "prose"
+    overlap_words = 60
 
-    def flush(page_end: int) -> None:
+    def flush(page_end: int, *, retain_overlap: bool = True) -> None:
         nonlocal current_parts, current_page
 
         if not current_parts:
@@ -496,7 +500,12 @@ def _chunk_prose(blocks: list[dict[str, Any]], profile: dict[str, Any]) -> tuple
             chapter_title=current_section[0] if current_section else None,
             metadata=metadata,
         )
-        current_parts = []
+        words = content.split()
+        current_parts = (
+            [" ".join(words[-overlap_words:])]
+            if retain_overlap and len(words) > overlap_words
+            else []
+        )
 
     for block in blocks:
         text = block["text"].strip()
@@ -504,7 +513,7 @@ def _chunk_prose(blocks: list[dict[str, Any]], profile: dict[str, Any]) -> tuple
 
         if _looks_like_heading(text):
             if current_parts:
-                flush(page)
+                flush(page, retain_overlap=False)
             current_section = [text]
             current_page = page
             continue
@@ -518,7 +527,7 @@ def _chunk_prose(blocks: list[dict[str, Any]], profile: dict[str, Any]) -> tuple
             flush(page)
 
     if current_parts:
-        flush(int(blocks[-1]["page"]))
+        flush(int(blocks[-1]["page"]), retain_overlap=False)
 
     return chunks, duplicate_counter[0]
 
@@ -539,6 +548,13 @@ def notify_callback(payload: IngestionJobPayload, result: IngestionResult) -> No
     if not payload.callback_url:
         return
 
+    if not settings.callback_url or str(payload.callback_url).rstrip("/") != str(
+        settings.callback_url
+    ).rstrip("/"):
+        raise ValueError("Callback destination is not approved")
+    if not settings.callback_token or payload.callback_token != settings.callback_token:
+        raise ValueError("Callback credentials are not configured")
+
     headers = {}
     if payload.callback_token:
         headers["Authorization"] = f"Bearer {payload.callback_token}"
@@ -548,6 +564,7 @@ def notify_callback(payload: IngestionJobPayload, result: IngestionResult) -> No
         headers=headers,
         json=result.model_dump(mode="json"),
         timeout=settings.callback_timeout_seconds,
+        allow_redirects=False,
     ).raise_for_status()
 
 
@@ -607,5 +624,14 @@ def process_ingestion_job(payload_data: dict[str, Any]) -> dict[str, Any]:
             title=payload.title,
             workspace_id=payload.workspace_id,
         )
-        notify_callback(payload, result)
+        try:
+            notify_callback(payload, result)
+        except Exception as callback_error:
+            logger.exception("Failed to deliver ingestion failure callback", exc_info=callback_error)
         return result.model_dump(mode="json")
+    finally:
+        if payload.delete_after_processing:
+            managed_root = Path(settings.temp_dir).resolve()
+            resolved_file = file_path.resolve()
+            if resolved_file.parent == managed_root:
+                resolved_file.unlink(missing_ok=True)

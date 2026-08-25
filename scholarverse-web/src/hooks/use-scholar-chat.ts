@@ -65,6 +65,9 @@ export function useScholarChat(snapshot: WorkspaceSnapshot) {
   const [mode, setMode] = useState<ResearchMode>(snapshot.defaultMode);
   const [researchTask, setResearchTask] =
     useState<ResearchTaskId>("general-analysis");
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>(
+    snapshot.selectedDocumentIds,
+  );
   const [selectedModel, setSelectedModel] = useState(
     snapshot.models.find(
       (model) => model.purpose === "chat" && model.availability !== "unavailable",
@@ -85,6 +88,7 @@ export function useScholarChat(snapshot: WorkspaceSnapshot) {
     setTurns([]);
     setError(null);
     setResearchTask("general-analysis");
+    setSelectedDocumentIds([]);
     setPrompt("");
     setStatus("idle");
   }
@@ -141,6 +145,7 @@ export function useScholarChat(snapshot: WorkspaceSnapshot) {
           mode,
           question,
           researchTask,
+          selectedDocumentIds,
         }),
       });
 
@@ -218,10 +223,12 @@ export function useScholarChat(snapshot: WorkspaceSnapshot) {
     researchTask,
     resetConversation,
     selectedModel,
+    selectedDocumentIds,
     setMode,
     setPrompt,
     setResearchTask,
     setSelectedModel,
+    setSelectedDocumentIds,
     status,
     submitQuestion,
     turns,

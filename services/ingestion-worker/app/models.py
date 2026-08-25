@@ -37,6 +37,7 @@ class IngestionJobPayload(BaseModel):
     title: str
     trust_status: str | None = None
     workspace_id: str = "demo"
+    delete_after_processing: bool = False
 
 
 class IngestionResult(BaseModel):

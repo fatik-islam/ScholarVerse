@@ -1,59 +1,152 @@
+import { timingSafeEqual } from "node:crypto";
+
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { createAdminInsforgeClient } from "@/lib/insforge/server";
+import { logEvent } from "@/lib/observability/log";
 import {
   createChunkEmbeddings,
   getConfiguredEmbeddingModel,
   serializeVector,
 } from "@/lib/scholarverse/embeddings";
 
+const MAX_CALLBACK_BYTES = 25 * 1024 * 1024;
+
+class CallbackPayloadTooLargeError extends Error {}
+
+async function readBoundedJson(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) {
+    throw new SyntaxError("Missing callback body");
+  }
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    totalBytes += value.byteLength;
+    if (totalBytes > MAX_CALLBACK_BYTES) {
+      await reader.cancel();
+      throw new CallbackPayloadTooLargeError();
+    }
+    chunks.push(value);
+  }
+
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+}
+
 const chunkSchema = z.object({
-  chapter_title: z.string().nullable().optional(),
+  chapter_title: z.string().max(500).nullable().optional(),
   chunk_index: z.number().int().nonnegative(),
-  content: z.string().min(1),
-  footnotes: z.array(z.string()).default([]),
+  content: z.string().min(1).max(20_000),
+  footnotes: z.array(z.string().max(1_000)).max(200).default([]),
   metadata: z.record(z.string(), z.unknown()).default({}),
   page_end: z.number().int().positive(),
   page_start: z.number().int().positive(),
-  section_path: z.array(z.string()).default([]),
-  source_locator: z.string().min(1),
-  token_count: z.number().int().nonnegative(),
+  section_path: z.array(z.string().max(500)).max(24).default([]),
+  source_locator: z.string().min(1).max(1_000),
+  token_count: z.number().int().nonnegative().max(100_000),
 });
 
 const callbackSchema = z.object({
-  chunk_count: z.number().int().nonnegative(),
-  chunks: z.array(chunkSchema).default([]),
-  citations: z.array(z.string()).default([]),
+  chunk_count: z.number().int().nonnegative().max(10_000),
+  chunks: z.array(chunkSchema).max(10_000).default([]),
+  citations: z.array(z.string().max(2_000)).max(10_000).default([]),
   document_id: z.string().uuid(),
   duplicate_chunks: z.number().int().nonnegative(),
-  error: z.string().optional(),
+  error: z.string().max(8_000).optional(),
   ingestion_job_id: z.string().uuid(),
-  job_id: z.string().min(1),
+  job_id: z.string().min(1).max(500),
   metadata: z.record(z.string(), z.unknown()).default({}),
-  page_count: z.number().int().nonnegative().default(0),
+  page_count: z.number().int().nonnegative().max(1_000_000).default(0),
   status: z.enum(["completed", "failed"]),
-  title: z.string().min(1),
+  title: z.string().min(1).max(1_000),
   workspace_id: z.string().uuid(),
 });
 
-export async function POST(request: Request) {
-  const expectedToken = process.env.INGESTION_CALLBACK_TOKEN;
-  const authHeader = request.headers.get("authorization");
-
-  if (expectedToken) {
-    const receivedToken = authHeader?.replace(/^Bearer\s+/i, "");
-
-    if (receivedToken !== expectedToken) {
-      return NextResponse.json(
-        { error: "Unauthorized ingestion callback." },
-        { status: 401 },
-      );
-    }
+function tokenMatches(received: string | null, expected: string) {
+  if (!received) {
+    return false;
   }
 
-  const payload = callbackSchema.parse(await request.json());
+  const left = Buffer.from(received);
+  const right = Buffer.from(expected);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export async function POST(request: Request) {
+  const requestId = crypto.randomUUID();
+  const expectedToken = process.env.INGESTION_CALLBACK_TOKEN;
+
+  if (!expectedToken) {
+    return NextResponse.json(
+      { error: "Ingestion callback credentials are not configured." },
+      { status: 503 },
+    );
+  }
+
+  const receivedToken = request.headers
+    .get("authorization")
+    ?.replace(/^Bearer\s+/i, "") ?? null;
+
+  if (!tokenMatches(receivedToken, expectedToken)) {
+    return NextResponse.json(
+      { error: "Unauthorized ingestion callback." },
+      { status: 401 },
+    );
+  }
+
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > MAX_CALLBACK_BYTES) {
+    return NextResponse.json({ error: "Callback payload is too large." }, { status: 413 });
+  }
+
+  let callbackBody: unknown;
+  try {
+    callbackBody = await readBoundedJson(request);
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error:
+          error instanceof CallbackPayloadTooLargeError
+            ? "Callback payload is too large."
+            : "Invalid ingestion callback payload.",
+      },
+      { status: error instanceof CallbackPayloadTooLargeError ? 413 : 400 },
+    );
+  }
+
+  const parsed = callbackSchema.safeParse(callbackBody);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid ingestion callback payload." }, { status: 400 });
+  }
+
+  const payload = parsed.data;
+  if (payload.chunk_count !== payload.chunks.length) {
+    return NextResponse.json({ error: "Chunk count does not match payload." }, { status: 400 });
+  }
+
   const admin = createAdminInsforgeClient();
+  const job = await admin.database
+    .from("ingestion_jobs")
+    .select("id")
+    .eq("id", payload.ingestion_job_id)
+    .eq("document_id", payload.document_id)
+    .eq("workspace_id", payload.workspace_id)
+    .maybeSingle();
+
+  if (job.error || !job.data?.id) {
+    return NextResponse.json(
+      { error: "Ingestion job does not match the document and workspace." },
+      { status: 409 },
+    );
+  }
 
   if (payload.status === "failed") {
     await admin.database
@@ -65,7 +158,8 @@ export async function POST(request: Request) {
           last_error: payload.error ?? "Unknown ingestion failure",
         },
       })
-      .eq("id", payload.document_id);
+      .eq("id", payload.document_id)
+      .eq("workspace_id", payload.workspace_id);
     await admin.database
       .from("ingestion_jobs")
       .update({
@@ -74,150 +168,50 @@ export async function POST(request: Request) {
         stage: "failed",
         status: "failed",
       })
-      .eq("id", payload.ingestion_job_id);
+      .eq("id", payload.ingestion_job_id)
+      .eq("document_id", payload.document_id)
+      .eq("workspace_id", payload.workspace_id);
 
-    return NextResponse.json({
-      accepted: true,
-      persisted: true,
-      status: "failed",
-    });
-  }
-
-  const currentDocument = await admin.database
-    .from("documents")
-    .select("metadata")
-    .eq("id", payload.document_id)
-    .single();
-
-  if (currentDocument.error) {
-    return NextResponse.json(
-      { error: "ScholarVerse could not load the document before indexing." },
-      { status: 500 },
-    );
-  }
-
-  await admin.database.from("document_chunks").delete().eq("document_id", payload.document_id);
-
-  const insertedChunks = await admin.database
-    .from("document_chunks")
-    .insert(
-      payload.chunks.map((chunk) => ({
-        chapter_title: chunk.chapter_title ?? null,
-        content: chunk.content,
-        document_id: payload.document_id,
-        footnotes: chunk.footnotes,
-        metadata: chunk.metadata,
-        page_end: chunk.page_end,
-        page_start: chunk.page_start,
-        section_path: chunk.section_path,
-        source_locator: chunk.source_locator,
-        token_count: chunk.token_count,
-        workspace_id: payload.workspace_id,
-        chunk_index: chunk.chunk_index,
-      })),
-    )
-    .select("chunk_index, id");
-
-  if (insertedChunks.error) {
-    return NextResponse.json(
-      { error: "ScholarVerse could not persist indexed chunks." },
-      { status: 500 },
-    );
+    return NextResponse.json({ accepted: true, persisted: true, status: "failed" });
   }
 
   const embeddingVectors = await createChunkEmbeddings(
     payload.chunks.map((chunk) => chunk.content),
   ).catch(() => null);
+  const chunks = payload.chunks.map((chunk, index) => ({
+    ...chunk,
+    embedding: embeddingVectors?.[index]
+      ? serializeVector(embeddingVectors[index])
+      : null,
+  }));
 
-  if (embeddingVectors?.length) {
-    const chunkIdByIndex = new Map(
-      (insertedChunks.data ?? []).map((row) => [row.chunk_index, row.id]),
+  const committed = await admin.database.rpc("scholarverse_commit_ingestion", {
+    requested_chunks: chunks,
+    requested_citations: payload.citations,
+    requested_document_id: payload.document_id,
+    requested_embedding_model: getConfiguredEmbeddingModel(),
+    requested_ingestion_job_id: payload.ingestion_job_id,
+    requested_metadata: payload.metadata,
+    requested_page_count: payload.page_count,
+    requested_workspace_id: payload.workspace_id,
+  });
+
+  if (committed.error) {
+    logEvent("error", "ingestion.commit.failed", {
+      documentId: payload.document_id,
+      requestId,
+    });
+    return NextResponse.json(
+      { error: "ScholarVerse could not atomically commit the new index." },
+      { status: 500 },
     );
-    const embeddingInsert = await admin.database.from("chunk_embeddings").insert(
-      embeddingVectors
-        .map((embedding, index) => {
-          const chunkId = chunkIdByIndex.get(payload.chunks[index]?.chunk_index);
-
-          if (!chunkId) {
-            return null;
-          }
-
-          return {
-            chunk_id: chunkId,
-            embedding: serializeVector(embedding),
-            embedding_model: getConfiguredEmbeddingModel(),
-            workspace_id: payload.workspace_id,
-          };
-        })
-        .filter((row): row is NonNullable<typeof row> => row !== null),
-    );
-
-    if (embeddingInsert.error) {
-      return NextResponse.json(
-        { error: "ScholarVerse could not persist chunk embeddings." },
-        { status: 500 },
-      );
-    }
   }
 
-  const firstChunk = payload.chunks[0];
-  const mergedMetadata = {
-    ...(currentDocument.data.metadata ?? {}),
-    ...payload.metadata,
-    citation_candidates: payload.citations,
-    preview_page_end: firstChunk?.page_end ?? 1,
-    preview_page_start: firstChunk?.page_start ?? 1,
-    preview_quote: firstChunk?.content.slice(0, 280) ?? "",
-    preview_section:
-      firstChunk?.chapter_title ??
-      firstChunk?.section_path?.join(" / ") ??
-      "Indexed segment",
-  };
-
-  await admin.database
-    .from("documents")
-    .update({
-      academic_domain:
-        typeof payload.metadata.academic_domain === "string"
-          ? payload.metadata.academic_domain
-          : "other",
-      academic_subdomain:
-        typeof payload.metadata.academic_subdomain === "string"
-          ? payload.metadata.academic_subdomain
-          : null,
-      abstract:
-        typeof payload.metadata.abstract_excerpt === "string"
-          ? payload.metadata.abstract_excerpt
-          : null,
-      canonical_author:
-        typeof payload.metadata.canonical_author === "string"
-          ? payload.metadata.canonical_author
-          : null,
-      canonical_work:
-        typeof payload.metadata.canonical_work === "string"
-          ? payload.metadata.canonical_work
-          : null,
-      ingestion_status: "ready",
-      metadata: mergedMetadata,
-      page_count: payload.page_count,
-      source_role:
-        typeof payload.metadata.source_role === "string"
-          ? payload.metadata.source_role
-          : "reference",
-      trust_status:
-        typeof payload.metadata.trust_status === "string"
-          ? payload.metadata.trust_status
-          : "reviewing",
-    })
-    .eq("id", payload.document_id);
-  await admin.database
-    .from("ingestion_jobs")
-    .update({
-      finished_at: new Date().toISOString(),
-      stage: "completed",
-      status: "ready",
-    })
-    .eq("id", payload.ingestion_job_id);
+  logEvent("info", "ingestion.commit.completed", {
+    chunkCount: payload.chunks.length,
+    documentId: payload.document_id,
+    requestId,
+  });
 
   return NextResponse.json({
     accepted: true,

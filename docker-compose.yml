@@ -13,7 +13,9 @@ services:
       SELF_HOSTED_CHAT_MODEL: ${SELF_HOSTED_CHAT_MODEL:-Qwen/Qwen2.5-32B-Instruct}
       INGESTION_SERVICE_URL: ${INGESTION_SERVICE_URL:-http://ingestion-api:8787}
       SCHOLARVERSE_APP_URL: ${SCHOLARVERSE_APP_URL:-http://localhost:3000}
-      INGESTION_CALLBACK_TOKEN: ${INGESTION_CALLBACK_TOKEN:-replace-me}
+      INGESTION_CALLBACK_TOKEN: ${INGESTION_CALLBACK_TOKEN:?Set INGESTION_CALLBACK_TOKEN}
+      INGESTION_SERVICE_TOKEN: ${INGESTION_SERVICE_TOKEN:?Set INGESTION_SERVICE_TOKEN}
+      RATE_LIMIT_SALT: ${RATE_LIMIT_SALT:?Set RATE_LIMIT_SALT}
     ports:
       - "3000:3000"
     depends_on:
@@ -85,10 +87,22 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       RQ_QUEUE_NAME: ${RQ_QUEUE_NAME:-document_ingestion}
       OCR_LANGUAGES: ${OCR_LANGUAGES:-eng}
+      SERVICE_TOKEN: ${INGESTION_SERVICE_TOKEN:?Set INGESTION_SERVICE_TOKEN}
+      CALLBACK_URL: ${SCHOLARVERSE_CALLBACK_URL:-http://web:3000/api/documents/callback}
+      CALLBACK_TOKEN: ${INGESTION_CALLBACK_TOKEN:?Set INGESTION_CALLBACK_TOKEN}
+      TEMP_DIR: /var/lib/scholarverse-ingestion
+      MAX_FILE_BYTES: ${INGESTION_MAX_FILE_BYTES:-62914560}
+      RATE_LIMIT: ${INGESTION_RATE_LIMIT:-12}
+      RATE_WINDOW_SECONDS: ${INGESTION_RATE_WINDOW_SECONDS:-900}
+      MALWARE_SCAN_REQUIRED: ${MALWARE_SCAN_REQUIRED:-true}
+      CLAMAV_HOST: clamav
     ports:
       - "8787:8787"
     depends_on:
       - redis
+      - clamav
+    volumes:
+      - ingestion-files:/var/lib/scholarverse-ingestion
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8787/healthz"]
       interval: 30s
@@ -96,6 +110,7 @@ services:
       retries: 5
 
   ingestion-worker:
+    profiles: ["scale-out"]
     build:
       context: ./services/ingestion-worker
     env_file:
@@ -104,12 +119,29 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       RQ_QUEUE_NAME: ${RQ_QUEUE_NAME:-document_ingestion}
       OCR_LANGUAGES: ${OCR_LANGUAGES:-eng}
+      CALLBACK_URL: ${SCHOLARVERSE_CALLBACK_URL:-http://web:3000/api/documents/callback}
+      CALLBACK_TOKEN: ${INGESTION_CALLBACK_TOKEN:?Set INGESTION_CALLBACK_TOKEN}
+      TEMP_DIR: /var/lib/scholarverse-ingestion
+      RUN_EMBEDDED_WORKER: "false"
     command: ["python", "-m", "app.worker"]
     depends_on:
       - redis
+    volumes:
+      - ingestion-files:/var/lib/scholarverse-ingestion
+
+  clamav:
+    image: clamav/clamav:stable
+    healthcheck:
+      test: ["CMD", "clamdscan", "--ping", "1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
 
   ollama:
     image: ollama/ollama:latest
     profiles: ["dev"]
     ports:
       - "11434:11434"
+
+volumes:
+  ingestion-files:

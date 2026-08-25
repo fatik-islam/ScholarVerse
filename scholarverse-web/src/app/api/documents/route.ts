@@ -16,6 +16,15 @@ const ALLOWED_TYPES = new Set([
 ]);
 
 const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".epub", ".txt"];
+const SOURCE_TYPE_CONFIG = {
+  DOCX: {
+    extension: ".docx",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  },
+  EPUB: { extension: ".epub", mime: "application/epub+zip" },
+  PDF: { extension: ".pdf", mime: "application/pdf" },
+  TXT: { extension: ".txt", mime: "text/plain" },
+} as const;
 const MAX_FILE_SIZE_BYTES = 60 * 1024 * 1024;
 const STORAGE_BUCKET = "scholarverse-documents";
 
@@ -27,6 +36,29 @@ function hasAllowedExtension(fileName: string) {
 
 function sanitizeFileName(fileName: string) {
   return fileName.replace(/[^a-zA-Z0-9._-]/g, "-");
+}
+
+function validateFileContent(file: File, sourceType: string, bytes: Buffer) {
+  const config = SOURCE_TYPE_CONFIG[sourceType as keyof typeof SOURCE_TYPE_CONFIG];
+  const normalizedName = file.name.toLowerCase();
+
+  if (
+    !config ||
+    !normalizedName.endsWith(config.extension) ||
+    file.type !== config.mime
+  ) {
+    return false;
+  }
+
+  if (sourceType === "PDF") {
+    return bytes.subarray(0, 5).toString("ascii") === "%PDF-";
+  }
+
+  if (sourceType === "DOCX" || sourceType === "EPUB") {
+    return bytes[0] === 0x50 && bytes[1] === 0x4b;
+  }
+
+  return sourceType === "TXT" && !bytes.subarray(0, 8192).includes(0);
 }
 
 export async function POST(request: Request) {
@@ -45,6 +77,16 @@ export async function POST(request: Request) {
     );
   }
 
+  const ingestionServiceUrl = process.env.INGESTION_SERVICE_URL;
+  const ingestionServiceToken = process.env.INGESTION_SERVICE_TOKEN;
+
+  if (ingestionServiceUrl && !ingestionServiceToken) {
+    return NextResponse.json(
+      { error: "Ingestion service credentials are not configured." },
+      { status: 503 },
+    );
+  }
+
   const formData = await request.formData();
   const file = formData.get("file");
 
@@ -55,7 +97,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!ALLOWED_TYPES.has(file.type) && !hasAllowedExtension(file.name)) {
+  if (!ALLOWED_TYPES.has(file.type) || !hasAllowedExtension(file.name)) {
     return NextResponse.json(
       { error: "Only PDF, DOCX, EPUB, and TXT uploads are supported." },
       { status: 415 },
@@ -71,6 +113,15 @@ export async function POST(request: Request) {
 
   const admin = createAdminInsforgeClient();
   const fileBuffer = Buffer.from(await file.arrayBuffer());
+  const sourceType = String(formData.get("sourceType") || "PDF").toUpperCase();
+
+  if (!validateFileContent(file, sourceType, fileBuffer)) {
+    return NextResponse.json(
+      { error: "The file content, extension, and selected source type must match." },
+      { status: 415 },
+    );
+  }
+
   const checksum = createHash("sha256").update(fileBuffer).digest("hex");
   const existing = await admin.database
     .from("documents")
@@ -101,7 +152,6 @@ export async function POST(request: Request) {
 
   const title = String(formData.get("title") || file.name).trim() || file.name;
   const author = String(formData.get("author") || "Unknown author").trim() || "Unknown author";
-  const sourceType = String(formData.get("sourceType") || "PDF");
   const citationStyle = String(formData.get("citationStyle") || "MLA");
   const discipline = "Humanities";
   const documentInsert = await admin.database
@@ -133,6 +183,7 @@ export async function POST(request: Request) {
     .single();
 
   if (documentInsert.error || !documentInsert.data) {
+    await admin.storage.from(STORAGE_BUCKET).remove(storagePath);
     return NextResponse.json(
       { error: "ScholarVerse could not create the document record." },
       { status: 500 },
@@ -163,13 +214,13 @@ export async function POST(request: Request) {
     .single();
 
   if (jobInsert.error || !jobInsert.data) {
+    await admin.database.from("documents").delete().eq("id", documentId);
+    await admin.storage.from(STORAGE_BUCKET).remove(storagePath);
     return NextResponse.json(
       { error: "ScholarVerse could not create the ingestion job." },
       { status: 500 },
     );
   }
-
-  const ingestionServiceUrl = process.env.INGESTION_SERVICE_URL;
 
   if (!ingestionServiceUrl) {
     const response = NextResponse.json({
@@ -201,31 +252,24 @@ export async function POST(request: Request) {
   forward.set("title", title);
   forward.set("workspace_id", context.workspaceId);
 
-  if (process.env.SCHOLARVERSE_APP_URL) {
-    forward.set(
-      "callback_url",
-      `${process.env.SCHOLARVERSE_APP_URL.replace(/\/$/, "")}/api/documents/callback`,
-    );
-  }
-
-  if (process.env.INGESTION_CALLBACK_TOKEN) {
-    forward.set("callback_token", process.env.INGESTION_CALLBACK_TOKEN);
-  }
-
   const ingestionResponse = await fetch(
     `${ingestionServiceUrl.replace(/\/$/, "")}/ingestions`,
     {
       method: "POST",
       body: forward,
+      headers: { Authorization: `Bearer ${ingestionServiceToken}` },
       cache: "no-store",
     },
   );
 
   if (!ingestionResponse.ok) {
+    await admin.storage.from(STORAGE_BUCKET).remove(storagePath);
     await admin.database
       .from("documents")
       .update({
         ingestion_status: "failed",
+        storage_bucket: null,
+        storage_path: null,
       })
       .eq("id", documentId);
     await admin.database
