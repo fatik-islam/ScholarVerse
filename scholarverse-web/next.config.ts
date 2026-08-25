@@ -2,6 +2,22 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   ...(process.env.VERCEL ? {} : { output: "standalone" as const }),
+  async redirects() {
+    return [
+      {
+        destination:
+          "https://scholarverse.syedfatikislam.com/:path*",
+        has: [
+          {
+            type: "host",
+            value: "n782aqwq.insforge.site",
+          },
+        ],
+        permanent: true,
+        source: "/:path*",
+      },
+    ];
+  },
   async headers() {
     const securityHeaders = [
       { key: "X-Content-Type-Options", value: "nosniff" },
