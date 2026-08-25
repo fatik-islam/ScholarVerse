@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  ...(process.env.VERCEL ? {} : { output: "standalone" as const }),
   async headers() {
     const securityHeaders = [
       { key: "X-Content-Type-Options", value: "nosniff" },
@@ -21,7 +22,6 @@ const nextConfig: NextConfig = {
 
     return [{ headers: securityHeaders, source: "/(.*)" }];
   },
-  output: "standalone",
   reactStrictMode: true,
 };
 
